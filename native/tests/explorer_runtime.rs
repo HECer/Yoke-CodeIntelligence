@@ -1,4 +1,53 @@
 use std::process::Command;
+
+#[test]
+fn canvas_labels_stay_inside_the_viewport_at_multiple_zoom_levels() {
+    let html = include_str!("../src/explorer.html");
+    let body = html
+        .split_once("function drawNodeLabel(")
+        .unwrap()
+        .1
+        .split_once("function draw(")
+        .unwrap()
+        .0;
+    let script = format!(
+        r#"
+const assert = require('node:assert/strict');
+function drawNodeLabel({body}
+const width=280, height=400;
+let calls=0;
+const transform={{x:30,y:-15}};
+const ctx={{
+  measureText(text){{return {{width:Array.from(text).length*8}};}},
+  fillText(text,left,baseline,limit){{
+    const {{scale,x,y}}=transform;
+    assert.ok(left*scale+x>=0);
+    assert.ok((left+Math.min(limit,this.measureText(text).width))*scale+x<=width);
+    assert.ok(baseline*scale+y>=0 && baseline*scale+y<=height);
+    assert.ok(text==='validate' || text==='a'.repeat(54)+'🌍…');
+    calls++;
+  }}
+}};
+for(const scale of [.08,1,2.5]){{
+  transform.scale=scale;
+  for(const [x,y] of [[1,1],[279,1],[279,399],[140,200]]){{
+    const node={{x:(x-transform.x)/scale,y:(y-transform.y)/scale}};
+    drawNodeLabel(node,'validate');
+    drawNodeLabel(node,'a'.repeat(54)+'🌍long');
+  }}
+  drawNodeLabel({{x:-1000,y:100}},'outside');
+}}
+assert.equal(calls,24);
+"#
+    );
+    let result = Command::new("node").args(["-e", &script]).output().unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
 #[test]
 fn frame_scheduler_completes_once_when_animation_frames_starve_or_race() {
     let html = include_str!("../src/explorer.html");
