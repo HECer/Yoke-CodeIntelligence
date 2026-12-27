@@ -1,5 +1,5 @@
 use crate::{
-    model::{Extraction, Graph, Snapshot, hash, valid_id},
+    model::{Extraction, Graph, Snapshot, hash, identity, valid_id},
     paths::is_link,
 };
 use anyhow::{Context, Result, ensure};
@@ -570,6 +570,26 @@ impl Store {
     }
     pub fn graph(&self, id: &str) -> Result<Graph> {
         let graph: Graph = self.load("graphs", id)?;
+        Self::validate_graph_identity(id, &graph)?;
+        Ok(graph)
+    }
+
+    pub(crate) fn graph_matches(&self, id: &str, graph: &Graph) -> Result<bool> {
+        Self::validate_graph_identity(id, graph)?;
+        let raw = self.load_json("graphs", id)?;
+        let expected = identity(graph);
+        // The writer stores the same compact JSON that identity hashes. Check
+        // the current row on every search, without building a second graph.
+        if hash(&raw) == expected {
+            return Ok(true);
+        }
+        // Preserve typed comparison for older or differently formatted rows.
+        let stored: Graph = serde_json::from_str(&raw)?;
+        Self::validate_graph_identity(id, &stored)?;
+        Ok(identity(&stored) == expected)
+    }
+
+    fn validate_graph_identity(id: &str, graph: &Graph) -> Result<()> {
         ensure!(
             graph.snapshot_id == id,
             "Stored graph lookup identity mismatch"
@@ -586,19 +606,20 @@ impl Store {
                     .all(|evidence| evidence.snapshot_id == id),
             "Stored graph member snapshot identity mismatch"
         );
-        Ok(graph)
+        Ok(())
     }
     fn load<T: DeserializeOwned>(&self, table: &str, id: &str) -> Result<T> {
+        Ok(serde_json::from_str(&self.load_json(table, id)?)?)
+    }
+    fn load_json(&self, table: &str, id: &str) -> Result<String> {
         ensure!(valid_id(id), "Invalid snapshot ID");
-        let raw: String = self
-            .db
+        self.db
             .query_row(
                 &format!("SELECT value FROM {table} WHERE id=?1"),
                 [id],
                 |r| r.get(0),
             )
-            .context("Snapshot or graph not found")?;
-        Ok(serde_json::from_str(&raw)?)
+            .context("Snapshot or graph not found")
     }
     pub fn cache(&self, key: &str) -> Result<Option<Extraction>> {
         let raw: Option<String> = self

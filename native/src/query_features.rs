@@ -138,8 +138,7 @@ pub fn source_scope(
         "Search source manifest mismatch"
     );
     ensure!(
-        graph.snapshot_id == snapshot.id
-            && identity(&store.graph(&snapshot.id)?) == identity(graph),
+        graph.snapshot_id == snapshot.id && store.graph_matches(&snapshot.id, graph)?,
         "Search graph manifest mismatch"
     );
     deadline.check()

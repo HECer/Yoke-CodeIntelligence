@@ -26,6 +26,54 @@ fn invoke(engine: &mut Engine, name: &str, args: Value) -> Value {
 }
 
 #[test]
+fn search_rechecks_graph_bytes_and_snapshot_members_on_every_call() {
+    let (_dir, mut engine) = fixture();
+    let deadline = yoke::capture::Deadline::new(30_000);
+    let (snapshot, mut graph, _, _) = engine.index(&deadline).unwrap();
+    let store = &engine.store;
+    let search = |graph: &yoke::model::Graph| {
+        yoke::query::find(
+            store,
+            &snapshot,
+            graph,
+            &json!({"query":"helper"}),
+            &deadline,
+        )
+    };
+    let replace = |raw: String| {
+        assert_eq!(
+            store
+                .db
+                .execute(
+                    "UPDATE graphs SET value=?1 WHERE id=?2",
+                    [&raw, &snapshot.id]
+                )
+                .unwrap(),
+            1
+        );
+    };
+    let original = search(&graph).unwrap();
+    assert!(!original["items"].as_array().unwrap().is_empty());
+    replace(serde_json::to_string_pretty(&graph).unwrap());
+    assert_eq!(search(&graph).unwrap(), original);
+
+    let mut changed = graph.clone();
+    changed.entities[0].name.push('π');
+    assert!(search(&changed).is_err());
+    replace(serde_json::to_string(&changed).unwrap());
+    assert!(search(&graph).is_err());
+
+    graph.entities[0].snapshot_id = "0".repeat(64);
+    replace(serde_json::to_string(&graph).unwrap());
+    assert!(
+        search(&graph)
+            .unwrap_err()
+            .to_string()
+            .contains("member snapshot")
+    );
+}
+
+#[test]
 fn immutable_capture_excludes_secrets_and_reuses_content_cache() {
     let (dir, mut engine) = fixture();
     let first = invoke(&mut engine, "ci_status", json!({"mode":"index"}));
