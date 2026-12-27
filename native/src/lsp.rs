@@ -743,6 +743,52 @@ struct Session {
     workspace_folders: Option<Value>,
     _cargo_home: Option<tempfile::TempDir>,
 }
+fn server_command(program: &str) -> Command {
+    // CreateProcess can reject an existing executable at MAX_PATH. Only accept
+    // the extended spelling if it adds a prefix to the selected drive path.
+    // Resolving a link to a different launch path can change sibling lookup.
+    #[cfg(windows)]
+    if program.encode_utf16().count() >= 260
+        && Path::new(program).is_absolute()
+        && program.as_bytes().get(1) == Some(&b':')
+        && program.to_ascii_lowercase().ends_with(".exe")
+        && let Ok(resolved) = std::fs::canonicalize(program)
+        && let Some(path) = resolved.to_str()
+        && path.strip_prefix(r"\\?\") == Some(program.replace('/', "\\").as_str())
+    {
+        return Command::new(resolved);
+    }
+    Command::new(program)
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn long_server_command_only_extends_an_exact_absolute_executable() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().canonicalize().unwrap();
+    let plain = base.to_str().unwrap().strip_prefix(r"\\?\").unwrap();
+    let dir = Path::new(plain).join("🦀");
+    fs::create_dir(&dir).unwrap();
+    for units in [259, 260] {
+        let padding = units - dir.to_str().unwrap().encode_utf16().count() - 5;
+        let file = dir.join(format!("{}.exe", "x".repeat(padding)));
+        fs::write(&file, []).unwrap();
+        let name = file.to_str().unwrap();
+        assert_eq!(name.encode_utf16().count(), units);
+        let extended = format!(r"\\?\{name}");
+        let expected = if units == 260 { &extended } else { name };
+        assert_eq!(server_command(name).get_program(), expected);
+        assert_eq!(server_command(&extended).get_program(), extended.as_str());
+    }
+    for name in [
+        "node",
+        "server.exe",
+        &format!(r"{}\server.exe", "x".repeat(260)),
+    ] {
+        assert_eq!(server_command(name).get_program(), name);
+    }
+}
+
 impl Session {
     #[cfg(test)]
     fn spawn(server: &Server, root: &Path, deadline: &Deadline) -> Result<Self> {
@@ -762,7 +808,7 @@ impl Session {
             !server.command.is_empty() && server.args.len() <= 100,
             "Invalid host server command"
         );
-        let mut command = Command::new(&server.command);
+        let mut command = server_command(&server.command);
         command
             .args(&server.args)
             .current_dir(root)
