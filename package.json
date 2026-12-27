@@ -21,15 +21,22 @@
     }
   },
   "files": [
-    "dist",
-    "workers",
-    "README.md",
-    "LICENSE",
-    "THIRD_PARTY_NOTICES.md",
-    "docs",
-    "UPSTREAMS.json",
-    "README.de.md",
-    "SECURITY.md"
+    "./dist",
+    "./workers",
+    "./README.md",
+    "./LICENSE",
+    "./THIRD_PARTY_NOTICES.md",
+    "docs/*.md",
+    "docs/examples",
+    "docs/parity",
+    "docs/screenshots",
+    "docs/validation/*.json",
+    "docs/validation/**/README.md",
+    "native/README.md",
+    "native/docs",
+    "./UPSTREAMS.json",
+    "./README.de.md",
+    "./SECURITY.md"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",

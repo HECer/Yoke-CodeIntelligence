@@ -31,7 +31,7 @@ jobs:
       - run: npm test
       - run: node scripts/configured-smoke.mjs
       - run: node scripts/publish-github.mjs --dry-run
-      - run: npm pack --dry-run
+      - run: npm pack --dry-run --json | node scripts/check-npm-package.mjs
   vscode-owned-job:
     name: Windows VS Code launcher Job lifecycle (no VSIX acceptance)
     runs-on: windows-latest
