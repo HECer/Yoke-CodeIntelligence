@@ -1,7 +1,25 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Yoke · Live source Explorer</title>
 <style>
-:root{color-scheme:dark;font:14px system-ui,sans-serif;background:#10171d;color:#e6eef1}*{box-sizing:border-box}body{margin:0}header{padding:14px 20px;border-bottom:1px solid #30434e;display:flex;gap:12px;align-items:center;flex-wrap:wrap}h1{font-size:17px;margin:0}.tag{font-size:11px;color:#73e1c5}button{font:inherit;color:inherit;background:#192831;border:1px solid #536c79;border-radius:6px;padding:8px 10px;cursor:pointer}button:disabled{opacity:.5;cursor:default}button:focus-visible{outline:3px solid #73e1c5;outline-offset:2px}#state{margin:0;padding:10px 20px;font-size:12px;color:#a9bdc8;overflow-wrap:anywhere}#state[data-error=true]{color:#ffb8b8}iframe{display:block;width:100%;height:calc(100vh - 116px);min-height:580px;border:0}@media(max-width:650px){header{padding:12px}#state{padding:10px 12px}iframe{height:calc(100vh - 180px)}}
+:root{color-scheme:dark;font:14px system-ui,sans-serif;background:#10171d;color:#e6eef1}
+*{box-sizing:border-box}
+body{margin:0;display:flex;flex-direction:column;height:100vh;height:100dvh}
+header{padding:12px 20px;border-bottom:1px solid #30434e;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+h1{font-size:19px;margin:0;display:flex;align-items:center;gap:10px}
+.tag{font-size:10px;letter-spacing:1.3px;color:#73e1c5}
+button{font:inherit;color:inherit;background:#192831;border:1px solid #536c79;border-radius:6px;padding:8px 10px;cursor:pointer}
+button:enabled:hover{background:#2b414c}
+button:disabled{opacity:.55;cursor:default}
+button:focus-visible{outline:3px solid #73e1c5;outline-offset:2px}
+#state{margin:0;padding:9px 20px;font-size:12px;color:#a9bdc8;overflow-wrap:anywhere}
+#state[data-error=true]{color:#ffb8b8}
+iframe{display:block;width:100%;flex:1 0 320px;border:0}
+@media(max-width:650px){
+  header{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));padding:10px 12px;gap:8px}
+  h1,#permission{grid-column:1/-1}
+  button{font-size:13px;min-height:42px;padding:6px}
+  #state{padding:8px 12px}
+}
 </style></head><body>
 <header><h1>Yoke <span class="tag">LIVE SOURCE EXPLORER</span></h1><button id="reload" disabled>Reload saved view</button><button id="rebuild" disabled>Rebuild from disk</button><small id="permission">Checking host permission…</small></header>
 <p id="state" role="status">Loading the captured view…</p><iframe id="view" title="Immutable captured source graph" sandbox="allow-scripts allow-downloads"></iframe>
@@ -17,8 +35,13 @@ async function request(path,options={}){
   return response;
 }
 async function load(){
-  const response=await request('/api/view'),nextSnapshot=response.headers.get('X-Yoke-Snapshot'),nextRevision=Number(response.headers.get('X-Yoke-Revision'));
-  if(!/^[a-f0-9]{64}$/.test(nextSnapshot)||!Number.isSafeInteger(nextRevision)||nextRevision<0)throw new Error('Invalid captured view binding');
+  const response=await request('/api/view');
+  const nextSnapshot=response.headers.get('X-Yoke-Snapshot');
+  const revisionHeader=response.headers.get('X-Yoke-Revision');
+  const nextRevision=Number(revisionHeader);
+  if(!/^[a-f0-9]{64}$/.test(nextSnapshot)||!/^(0|[1-9][0-9]*)$/.test(revisionHeader)||!Number.isSafeInteger(nextRevision)){
+    throw new Error('Invalid captured view binding');
+  }
   const html=await response.text();frame.srcdoc=html;snapshot=nextSnapshot;revision=nextRevision;allowed=response.headers.get('X-Yoke-Rebuild')==='true';
   document.getElementById('permission').textContent=allowed?'Host permits manual capture':'Read-only saved view · rebuild not granted';
   status('Snapshot '+snapshot.slice(0,16)+' · revision '+revision+' · disk freshness is not checked until an explicit rebuild.');

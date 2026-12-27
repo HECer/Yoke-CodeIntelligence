@@ -1,6 +1,55 @@
 use std::process::Command;
 
 #[test]
+fn live_view_rejects_invalid_revision_before_replacing_the_saved_frame() {
+    let html = include_str!("../src/explorer_live.html");
+    let load = html
+        .split_once("async function load()")
+        .unwrap()
+        .1
+        .split_once("async function operation(")
+        .unwrap()
+        .0;
+    let script = format!(
+        r#"
+const assert = require('node:assert/strict');
+let snapshot=null, revision=null, allowed=false, header='0', reads=0;
+const frame={{}}, document={{getElementById:()=>({{}})}};
+function status(){{}}
+async function request(){{
+  return {{
+    headers:new Headers({{
+      'X-Yoke-Snapshot':'a'.repeat(64),
+      'X-Yoke-Rebuild':'true',
+      ...(header===null?{{}}:{{'X-Yoke-Revision':header}})
+    }}),
+    text:async()=>String(++reads)
+  }};
+}}
+async function load(){load}
+(async()=>{{
+  await load();
+  assert.equal(revision,0);
+  header='42';
+  await load();
+  for(header of [null,'',' ','-1','+1','01','1e2','0x10','1.5','9007199254740992']){{
+    await assert.rejects(load(),/Invalid captured view binding/);
+    assert.equal(revision,42);
+    assert.equal(frame.srcdoc,'2');
+    assert.equal(reads,2);
+  }}
+}})().catch(error=>{{console.error(error);process.exitCode=1;}});
+"#
+    );
+    let result = Command::new("node").args(["-e", &script]).output().unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
+#[test]
 fn canvas_labels_stay_inside_the_viewport_at_multiple_zoom_levels() {
     let html = include_str!("../src/explorer.html");
     let body = html
