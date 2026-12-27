@@ -1,8 +1,10 @@
+from contextlib import contextmanager
 import importlib.util
 import json
 from pathlib import Path
 import struct
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -14,7 +16,41 @@ LIVE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(LIVE)
 
 
+@contextmanager
+def inert_job_directory():
+    directory = tempfile.TemporaryDirectory(prefix="owned-history-job-tree-")
+    try:
+        yield directory.name
+    finally:
+        # Windows can briefly retain the worker's current directory after
+        # Job accounting reaches zero. Never retry the worker or its checks.
+        for attempt in range(6):
+            try:
+                directory.cleanup()
+                break
+            except PermissionError as error:
+                if getattr(error, "winerror", None) != 32 or attempt == 5:
+                    raise
+                time.sleep(0.05)
+
+
 class HistoryEvidenceAdmission(unittest.TestCase):
+    def test_inert_cleanup_only_retries_transient_sharing_violations(self):
+        busy = PermissionError("fixture in use")
+        busy.winerror = 32
+        denied = PermissionError("access denied")
+        denied.winerror = 5
+        for error, attempts in [(busy, 6), (denied, 1)]:
+            with self.subTest(error=error), mock.patch.object(tempfile, "TemporaryDirectory") as factory, \
+                    mock.patch.object(time, "sleep") as sleep:
+                cleanup = factory.return_value.cleanup
+                cleanup.side_effect = error
+                with self.assertRaises(PermissionError):
+                    with inert_job_directory():
+                        pass
+                self.assertEqual(cleanup.call_count, attempts)
+                self.assertEqual(sleep.call_count, attempts - 1)
+
     def test_link_scan_refuses_before_payload_or_target_access_and_retains_only_closed_labels(self):
         root = Path(tempfile.gettempdir()).resolve() / "owned-link-observation"
         for symbolic, top, leaf, area, entry in [
@@ -287,7 +323,7 @@ class HistoryEvidenceAdmission(unittest.TestCase):
         # Exercise the real suspended-parent runner and named-Job admission,
         # substituting only its fixed worker script. No Yoke path/image exists.
         self.assertGreaterEqual(LIVE.shutil.disk_usage(LIVE.ROOT).free, LIVE.MIN_FREE)
-        with tempfile.TemporaryDirectory(prefix="owned-history-job-tree-") as directory:
+        with inert_job_directory() as directory:
             root = Path(directory).resolve()
             fixture, output = root / "fixture", root / "output"
             fixture.mkdir()
