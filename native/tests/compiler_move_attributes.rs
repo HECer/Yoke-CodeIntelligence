@@ -1,25 +1,15 @@
 //! Actual compiler import attributes over immutable captures; no source executes.
+#[path = "support/typescript_compiler.rs"]
+mod typescript_compiler;
+
 use serde_json::{Value, json};
-use std::{fs, path::PathBuf};
-use yoke::{Engine, capture::Deadline, projects::CompilerSpec};
+use std::fs;
+use typescript_compiler::compiler;
+use yoke::{Engine, capture::Deadline};
 fn d() -> Deadline {
     Deadline::new(60_000)
 }
-fn compiler() -> CompilerSpec {
-    CompilerSpec {
-        node: std::env::split_paths(&std::env::var_os("PATH").unwrap())
-            .map(|p| p.join(if cfg!(windows) { "node.exe" } else { "node" }))
-            .find(|p| p.is_file())
-            .unwrap()
-            .canonicalize()
-            .unwrap(),
-        typescript: PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../node_modules/typescript/lib/typescript.js")
-            .canonicalize()
-            .unwrap(),
-        trusted: true,
-    }
-}
+
 const ATTR: &str = r#"with { /* original ? */ "flavor": "owned ??", mode: "static" }"#;
 type Fixture = (tempfile::TempDir, Engine, Vec<(String, Vec<u8>)>);
 fn fixture(extension: &str, binding: &str, expression: &str) -> Fixture {

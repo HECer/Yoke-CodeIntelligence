@@ -1,26 +1,16 @@
 //! Actual compiler observations plus independent native body-frame admission.
+#[path = "support/typescript_compiler.rs"]
+mod typescript_compiler;
+
 use serde_json::{Value, json};
-use std::{fs, path::PathBuf, process::Command};
+use std::{fs, process::Command};
+use typescript_compiler::compiler;
 use yoke::project_session::HostProfile;
-use yoke::{Engine, analysis::AnalyzerEpoch, capture::Deadline, projects::CompilerSpec};
+use yoke::{Engine, analysis::AnalyzerEpoch, capture::Deadline};
 fn d() -> Deadline {
     Deadline::new(30_000)
 }
-fn compiler() -> CompilerSpec {
-    CompilerSpec {
-        node: std::env::split_paths(&std::env::var_os("PATH").unwrap())
-            .map(|p| p.join(if cfg!(windows) { "node.exe" } else { "node" }))
-            .find(|p| p.is_file())
-            .unwrap()
-            .canonicalize()
-            .unwrap(),
-        typescript: PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../node_modules/typescript/lib/typescript.js")
-            .canonicalize()
-            .unwrap(),
-        trusted: true,
-    }
-}
+
 fn fixture(source: &str, language: &str) -> (tempfile::TempDir, Engine) {
     let root = tempfile::tempdir().unwrap();
     let file = format!("main.{language}");

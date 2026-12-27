@@ -1,22 +1,12 @@
 //! Actual TypeScript predicate/assertion observations and original runtime effects.
+#[path = "support/typescript_compiler.rs"]
+mod typescript_compiler;
+
 use serde_json::{Value, json};
-use std::{fs, path::PathBuf, process::Command};
-use yoke::{Engine, capture::Deadline, projects::CompilerSpec};
-fn compiler() -> CompilerSpec {
-    CompilerSpec {
-        node: std::env::split_paths(&std::env::var_os("PATH").unwrap())
-            .map(|p| p.join(if cfg!(windows) { "node.exe" } else { "node" }))
-            .find(|p| p.is_file())
-            .unwrap()
-            .canonicalize()
-            .unwrap(),
-        typescript: PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../node_modules/typescript/lib/typescript.js")
-            .canonicalize()
-            .unwrap(),
-        trusted: true,
-    }
-}
+use std::{fs, process::Command};
+use typescript_compiler::compiler;
+use yoke::{Engine, capture::Deadline};
+
 fn prepare(source: &str) -> (tempfile::TempDir, Engine, anyhow::Result<Value>) {
     prepare_options(source, false, yoke::analysis::AnalyzerEpoch::V8)
 }

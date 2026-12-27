@@ -1,25 +1,15 @@
 //! Real TypeScript compiler moves over immutable captured source.
+#[path = "support/typescript_compiler.rs"]
+mod typescript_compiler;
+
 use serde_json::{Value, json};
-use std::{fs, path::PathBuf};
-use yoke::{Engine, capture::Deadline, projects::CompilerSpec};
+use std::fs;
+use typescript_compiler::compiler;
+use yoke::{Engine, capture::Deadline};
 fn d() -> Deadline {
     Deadline::new(30_000)
 }
-fn compiler() -> CompilerSpec {
-    CompilerSpec {
-        node: std::env::split_paths(&std::env::var_os("PATH").unwrap())
-            .map(|p| p.join(if cfg!(windows) { "node.exe" } else { "node" }))
-            .find(|p| p.is_file())
-            .unwrap()
-            .canonicalize()
-            .unwrap(),
-        typescript: PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../node_modules/typescript/lib/typescript.js")
-            .canonicalize()
-            .unwrap(),
-        trusted: true,
-    }
-}
+
 fn fixture(source: &str, target: &str, consumer: &str) -> (tempfile::TempDir, Engine) {
     let root = tempfile::tempdir().unwrap();
     for (name, text) in [

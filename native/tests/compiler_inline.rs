@@ -1,32 +1,20 @@
 //! Real installed TypeScript 5.8.3, not a scripted WorkspaceEdit provider.
+#[path = "support/typescript_compiler.rs"]
+mod typescript_compiler;
+
 use serde_json::{Value, json};
 use std::{fs, path::PathBuf, process::Command};
+use typescript_compiler::compiler;
 use yoke::{
     Engine,
     analysis::AnalyzerEpoch,
     capture::Deadline,
     project_session::{HostProfile, Session},
-    projects::CompilerSpec,
 };
 fn d() -> Deadline {
     Deadline::new(30_000)
 }
-fn compiler() -> CompilerSpec {
-    let node = std::env::split_paths(&std::env::var_os("PATH").unwrap())
-        .map(|p| p.join(if cfg!(windows) { "node.exe" } else { "node" }))
-        .find(|p| p.is_file())
-        .unwrap()
-        .canonicalize()
-        .unwrap();
-    CompilerSpec {
-        node,
-        typescript: PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../node_modules/typescript/lib/typescript.js")
-            .canonicalize()
-            .unwrap(),
-        trusted: true,
-    }
-}
+
 fn fixture(source: &str) -> (tempfile::TempDir, Engine) {
     let root = tempfile::tempdir().unwrap();
     fs::write(root.path().join("main.ts"), source).unwrap();
