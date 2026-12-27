@@ -283,6 +283,12 @@ Maintenance refuses while another native Store is open. Its default 24-hour age 
 
 ## Verification and measurements
 
+For the full suite, put Node.js, npm, Python 3 (available as `python`) and Git on
+`PATH`. Check `git --no-lazy-fetch --version` before building. If Git rejects
+the option, select a newer host Git. Yoke requires it to prevent implicit
+downloads when reading metadata from partial clones. On Linux, if only
+`python3` is available, activate a Python 3 virtual environment first.
+
 ```sh
 python scripts/native_fmt.py --check
 cargo clippy --workspace --all-targets --locked -- -D warnings

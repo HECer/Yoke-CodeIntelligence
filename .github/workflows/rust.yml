@@ -16,6 +16,9 @@ jobs:
     timeout-minutes: 45
     steps: &native-shard-steps
       - uses: actions/checkout@v4
+      - &check-host-git
+        name: Check Git support for offline metadata reads
+        run: git --no-lazy-fetch --version
       - uses: dtolnay/rust-toolchain@1.94.1
         with:
           components: clippy, rustfmt, rust-analyzer
@@ -180,6 +183,7 @@ jobs:
     timeout-minutes: 45
     steps: &native-acceptance-steps
       - uses: actions/checkout@v4
+      - *check-host-git
       - uses: dtolnay/rust-toolchain@1.94.1
         with:
           components: clippy, rustfmt, rust-analyzer
