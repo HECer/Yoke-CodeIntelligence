@@ -64,11 +64,23 @@ fn canvas_labels_stay_inside_the_viewport_at_multiple_zoom_levels() {
 const assert = require('node:assert/strict');
 function drawNodeLabel({body}
 const width=280, height=400;
-let calls=0;
+let calls=0,outline=null,saved=false;
 const transform={{x:30,y:-15}};
 const ctx={{
   measureText(text){{return {{width:Array.from(text).length*8}};}},
+  save(){{assert.equal(saved,false);saved=true;}},
+  restore(){{assert.equal(saved,true);saved=false;}},
+  strokeText(...args){{
+    assert.ok(saved);
+    assert.equal(this.strokeStyle,'#10171d');
+    assert.equal(this.lineWidth*transform.scale,3);
+    assert.equal(this.lineJoin,'round');
+    outline=args;
+  }},
   fillText(text,left,baseline,limit){{
+    assert.equal(saved,false);
+    assert.deepEqual(outline,[text,left,baseline,limit]);
+    outline=null;
     const {{scale,x,y}}=transform;
     assert.ok(left*scale+x>=0);
     assert.ok((left+Math.min(limit,this.measureText(text).width))*scale+x<=width);

@@ -229,7 +229,15 @@ function drawNodeLabel(node,name){
   const baseline=beside?node.y+fontSize/3:
     centerY>(fontSize+14)*scale?node.y-14:node.y+14+fontSize;
   const top=(4-y)/scale+fontSize,bottom=(height-4-y)/scale-fontSize/3;
-  ctx.fillText(label,left,Math.max(top,Math.min(bottom,baseline)),available);
+  const labelY=Math.max(top,Math.min(bottom,baseline));
+  // Mask crossing edges only around the glyphs, keeping the rest of the graph visible.
+  ctx.save();
+  ctx.strokeStyle='#10171d';
+  ctx.lineWidth=3/scale;
+  ctx.lineJoin='round';
+  ctx.strokeText(label,left,labelY,available);
+  ctx.restore();
+  ctx.fillText(label,left,labelY,available);
 }
 function draw(){
   const dpr=canvas.width/width;ctx.setTransform(dpr,0,0,dpr,0,0);ctx.fillStyle='#10171d';ctx.fillRect(0,0,width,height);ctx.translate(transform.x,transform.y);ctx.scale(transform.scale,transform.scale);
