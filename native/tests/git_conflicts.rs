@@ -111,6 +111,8 @@ impl Fixture {
         let mut engine = Engine::open(&root).unwrap();
         engine.capture_epoch = epoch;
         let scope = engine.index(&Deadline::new(30_000)).unwrap().0;
+        // Setup is complete. Each independent inspection owns its own deadline.
+        engine.store.clear_deadline();
         Self {
             owner,
             root,
