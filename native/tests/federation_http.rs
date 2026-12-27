@@ -2,8 +2,8 @@ use ed25519_dalek::SigningKey;
 use serde_json::{Value, json};
 use std::{
     fs,
-    io::{Read, Write},
-    net::{SocketAddr, TcpStream},
+    io::{self, Read, Write},
+    net::{SocketAddr, TcpListener, TcpStream},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -656,15 +656,44 @@ fn actual_tls_client_requires_explicit_ca_name_and_loopback_plaintext_permission
     service.shutdown().unwrap();
 }
 
+// A client can fail before connecting. Never leave the worker join waiting forever.
+fn accept_scripted_request(listener: &TcpListener, timeout: Duration) -> io::Result<TcpStream> {
+    listener.set_nonblocking(true)?;
+    let start = Instant::now();
+    loop {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                stream.set_nonblocking(false)?;
+                return Ok(stream);
+            }
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                if start.elapsed() >= timeout {
+                    return Err(io::ErrorKind::TimedOut.into());
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+#[test]
+fn scripted_server_times_out_without_a_client() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let error = accept_scripted_request(&listener, Duration::from_millis(10)).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+}
+
 fn scripted_client(
     reply: &'static [u8],
     delay_ms: u64,
     max_response: usize,
 ) -> anyhow::Result<federation_http::ClientResponse> {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let worker = std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
+        let mut stream = accept_scripted_request(&listener, Duration::from_secs(2))
+            .expect("scripted HTTP client did not connect");
         stream
             .set_read_timeout(Some(Duration::from_secs(1)))
             .unwrap();
