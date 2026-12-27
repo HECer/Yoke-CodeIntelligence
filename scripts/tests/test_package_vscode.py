@@ -4,6 +4,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import sys
 import struct
@@ -22,6 +23,10 @@ SPEC.loader.exec_module(MODULE)
 
 class NativeVsix(unittest.TestCase):
     def setUp(self):
+        environment = patch.dict(os.environ)
+        environment.start()
+        self.addCleanup(environment.stop)
+        os.environ.pop("CARGO_TARGET_DIR", None)
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
@@ -310,6 +315,42 @@ class NativeVsix(unittest.TestCase):
                     self.assertEqual(archive.read("extension/runtime/native/" + binary), self.binary)
                     self.assertIn(('TargetPlatform="' + platform + '"').encode(),
                                   archive.read("extension.vsixmanifest"))
+
+    def test_configured_release_is_checked_even_when_default_binary_matches(self):
+        default = self.root / "target/release/yoke"
+        default.parent.mkdir(parents=True)
+        default.write_bytes(self.binary)
+        for directory in ("build dir", str(self.root / "別の場所")):
+            with self.subTest(directory=directory):
+                os.environ["CARGO_TARGET_DIR"] = directory
+                built = self.root / directory / "release/yoke"
+                built.parent.mkdir(parents=True)
+                built.write_bytes(b"x" * len(self.binary))
+                with self.assertRaises(SystemExit) as rejection:
+                    self.package()
+                self.assertIn("differs from current release", str(rejection.exception.__cause__))
+                self.assertFalse(self.output.exists())
+
+    def test_linked_release_is_refused_before_reading_its_contents(self):
+        os.environ["CARGO_TARGET_DIR"] = "custom"
+        release = self.root / "custom/release/yoke"
+        original = Path.is_symlink
+        with patch.object(Path, "is_symlink", lambda path: path == release or original(path)):
+            with self.assertRaises(SystemExit) as rejection:
+                self.package()
+        self.assertIn("Linked release", str(rejection.exception.__cause__))
+        self.assertFalse(self.output.exists())
+
+    def test_stale_default_does_not_override_matching_configured_release(self):
+        default = self.root / "target/release/yoke"
+        default.parent.mkdir(parents=True)
+        default.write_bytes(b"stale")
+        os.environ["CARGO_TARGET_DIR"] = "custom"
+        built = self.root / "custom/release/yoke"
+        built.parent.mkdir(parents=True)
+        built.write_bytes(self.binary)
+        self.package()
+        self.assertEqual(default.read_bytes(), b"stale")
 
     def test_current_release_checksum_precondition_is_preserved(self):
         built = self.root / "target/release/yoke"

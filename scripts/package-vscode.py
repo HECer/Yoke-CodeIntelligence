@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import struct
@@ -157,7 +158,12 @@ def read_native_zip(source, expected_entries, version, targets, unique_object, r
             raise ValueError('Native archive entry length mismatch')
         if hashlib.sha256(files[binary_name]).hexdigest() != info['binarySha256']:
             raise ValueError('Native binary checksum mismatch')
-        built = ROOT / 'target/release' / binary_name
+        # package-native.py invokes Cargo from ROOT, including for relative
+        # CARGO_TARGET_DIR overrides. Archive-only packaging needs no Cargo.
+        target_dir = ROOT / (os.environ.get('CARGO_TARGET_DIR') or 'target')
+        built = target_dir / 'release' / binary_name
+        if built.is_symlink():
+            raise ValueError('Linked release executable refused')
         if built.is_file():
             if (built.stat().st_size != len(files[binary_name])
                     or hashlib.sha256(built.read_bytes()).hexdigest() != info['binarySha256']):
