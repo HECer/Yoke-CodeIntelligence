@@ -1,6 +1,6 @@
 //! Same include-info contract with parent-side phases available only in unit builds.
 use crate::{
-    Engine, agent_repl,
+    agent_repl,
     capture::Deadline,
     project_session::{HostProfile, Session},
 };
@@ -27,7 +27,7 @@ fn invoke(session: &mut Session, method: &str, args: Value) -> Value {
 fn include_info_keeps_the_original_hover_and_document_anchors_with_parent_phases() {
     let root = tempfile::tempdir().unwrap();
     fs::write(root.path().join("main.rs"), SOURCE).unwrap();
-    let mut engine = Engine::open(root.path()).unwrap();
+    let mut engine = super::open_facade_fixture(root.path());
     engine
         .register_configured_server(crate::lsp::ConfiguredServer {
             server: crate::lsp::Server {

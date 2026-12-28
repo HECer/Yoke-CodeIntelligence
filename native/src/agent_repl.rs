@@ -3123,6 +3123,18 @@ fn file_documentation(
 }
 
 #[cfg(test)]
+#[track_caller]
+fn open_facade_fixture(root: &std::path::Path) -> crate::Engine {
+    let mut phases = crate::store::OpeningObservations::default();
+    // Keep Engine::open's budget separate from the subsequent facade request.
+    let budget = std::time::Duration::from_secs(10);
+    match crate::Engine::open_with_timeout_observed(root, budget, &mut phases) {
+        Ok(engine) => engine,
+        Err(error) => panic!("Facade fixture opening failed: {error:#}; {phases:?}"),
+    }
+}
+
+#[cfg(test)]
 mod source_binding_tests {
     use super::*;
     use std::sync::{Arc, atomic::AtomicBool};
@@ -3132,7 +3144,7 @@ mod source_binding_tests {
         fs::write(root.path().join("main.rs"), "fn helper() {}\n").unwrap();
         let setup = Deadline::new(60_000);
         let mut session = Session::open(
-            crate::Engine::open(root.path()).unwrap(),
+            open_facade_fixture(root.path()),
             crate::project_session::HostProfile::default(),
             Some("inherited-semantic-deadline"),
             &setup,
@@ -3169,7 +3181,7 @@ mod source_binding_tests {
         let source = "// 🌍\nfn helper() {}\nfn main() { helper(); }\n";
         fs::write(root.path().join("main.rs"), source).unwrap();
         let setup = Deadline::new(60000);
-        let mut engine = crate::Engine::open(root.path()).unwrap();
+        let mut engine = open_facade_fixture(root.path());
         engine
             .register_configured_server(crate::lsp::ConfiguredServer {
                 server: crate::lsp::Server {
