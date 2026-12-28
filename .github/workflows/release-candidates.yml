@@ -46,7 +46,7 @@ jobs:
           $destination = Join-Path $env:RUNNER_TEMP 'yoke-candidate'
           python scripts/package-native.py --fetch-missing-licenses --output (Join-Path $destination "yoke-$target.zip")
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Package the VSIX and bind both checksums to the source commit
+      - name: Verify packaged CLI and MCP before binding checksums to the source commit
         shell: pwsh
         env:
           YOKE_PACKAGE_TARGET: ${{ matrix.target }}
@@ -57,6 +57,8 @@ jobs:
           $native = Join-Path $destination "yoke-$target.zip"
           $vsix = Join-Path $destination "yoke-$target.vsix"
           python scripts/package-vscode.py --native-archive $native --include-typescript --output $vsix
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/check_candidate.py $destination $target
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $source = git rev-parse HEAD
           if ($LASTEXITCODE -ne 0 -or $source -ne $env:GITHUB_SHA) { throw 'Source revision differs' }
