@@ -26,6 +26,49 @@ fn invoke(engine: &mut Engine, name: &str, args: Value) -> Value {
 }
 
 #[test]
+fn search_rechecks_snapshot_content_and_workspace_after_loading() {
+    let (_dir, mut engine) = fixture();
+    let deadline = yoke::capture::Deadline::new(30_000);
+    let (snapshot, graph, _, _) = engine.index(&deadline).unwrap();
+    let store = &engine.store;
+    let search = |source: &yoke::model::Snapshot| {
+        yoke::query_features::source_scope(store, source, &graph, &deadline)
+    };
+    let replace = |raw: String| {
+        assert_eq!(
+            store
+                .db
+                .execute(
+                    "UPDATE snapshots SET value=?1 WHERE id=?2",
+                    [&raw, &snapshot.id]
+                )
+                .unwrap(),
+            1
+        );
+    };
+    search(&snapshot).unwrap();
+    replace(serde_json::to_string_pretty(&snapshot).unwrap());
+    search(&snapshot).unwrap();
+
+    let mut altered = snapshot.clone();
+    altered.files[0].path.push('π');
+    assert!(search(&altered).is_err());
+    replace(serde_json::to_string(&altered).unwrap());
+    assert!(search(&snapshot).is_err());
+
+    altered.workspace_id = "0".repeat(64);
+    replace(serde_json::to_string(&altered).unwrap());
+    assert!(search(&altered).is_err());
+    assert!(search(&snapshot).is_err());
+
+    let raw = serde_json::to_string(&snapshot).unwrap();
+    replace(format!("{raw}x"));
+    assert!(search(&snapshot).is_err());
+    replace(raw[..raw.len() - 1].to_owned());
+    assert!(search(&snapshot).is_err());
+}
+
+#[test]
 fn search_rechecks_graph_bytes_and_snapshot_members_on_every_call() {
     let (_dir, mut engine) = fixture();
     let deadline = yoke::capture::Deadline::new(30_000);
@@ -56,6 +99,17 @@ fn search_rechecks_graph_bytes_and_snapshot_members_on_every_call() {
     assert!(!original["items"].as_array().unwrap().is_empty());
     replace(serde_json::to_string_pretty(&graph).unwrap());
     assert_eq!(search(&graph).unwrap(), original);
+
+    // Exercise both writes larger than the comparison buffer and a mismatch
+    // in the short tail, after the long prefix has already matched.
+    let mut large = graph.clone();
+    large.coverage.limitations.push("π".repeat(20_000));
+    large.coverage.limitations.push("tail".into());
+    replace(serde_json::to_string(&large).unwrap());
+    search(&large).unwrap();
+    large.coverage.limitations.last_mut().unwrap().push('!');
+    assert!(search(&large).is_err());
+    replace(serde_json::to_string(&graph).unwrap());
 
     let mut changed = graph.clone();
     changed.entities[0].name.push('π');

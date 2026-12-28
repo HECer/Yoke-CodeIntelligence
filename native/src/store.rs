@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 use std::{
     cell::{Cell, RefCell},
     fs,
-    io::{Read, Write},
+    io::{BufWriter, Read, Write},
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -23,6 +23,29 @@ mod read_only;
 #[path = "store_schema.rs"]
 mod schema;
 pub use opening::{OpeningObservations, OpeningPhase};
+
+// Compare the writer's compact JSON directly to the current row. Keep only a
+// bounded buffer, even for large graphs. A mismatch still needs typed validation
+// because older rows can use different whitespace or field ordering.
+fn matches_compact_json(raw: &str, value: &impl Serialize) -> Result<bool> {
+    struct Compare<'a>(Option<&'a [u8]>);
+
+    impl Write for Compare<'_> {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 = self.0.and_then(|remaining| remaining.strip_prefix(bytes));
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let mut writer = BufWriter::with_capacity(16 * 1024, Compare(Some(raw.as_bytes())));
+    serde_json::to_writer(&mut writer, value)?;
+    writer.flush()?;
+    Ok(matches!(writer.get_ref().0, Some([])))
+}
 
 pub struct Store {
     pub dir: PathBuf,
@@ -562,11 +585,27 @@ impl Store {
     }
     pub fn snapshot(&self, id: &str) -> Result<Snapshot> {
         let snapshot: Snapshot = self.load("snapshots", id)?;
+        self.validate_snapshot_identity(id, &snapshot)?;
+        Ok(snapshot)
+    }
+    fn validate_snapshot_identity(&self, id: &str, snapshot: &Snapshot) -> Result<()> {
         ensure!(
             snapshot.id == id && snapshot.workspace_id == self.workspace_id,
             "Stored snapshot lookup identity or workspace mismatch"
         );
-        Ok(snapshot)
+        Ok(())
+    }
+    pub(crate) fn snapshot_matches(&self, snapshot: &Snapshot) -> Result<bool> {
+        if snapshot.workspace_id != self.workspace_id {
+            return Ok(false);
+        }
+        let raw = self.load_json("snapshots", &snapshot.id)?;
+        if matches_compact_json(&raw, snapshot)? {
+            return Ok(true);
+        }
+        let stored: Snapshot = serde_json::from_str(&raw)?;
+        self.validate_snapshot_identity(&snapshot.id, &stored)?;
+        Ok(identity(&stored) == identity(snapshot))
     }
     pub fn graph(&self, id: &str) -> Result<Graph> {
         let graph: Graph = self.load("graphs", id)?;
@@ -577,16 +616,12 @@ impl Store {
     pub(crate) fn graph_matches(&self, id: &str, graph: &Graph) -> Result<bool> {
         Self::validate_graph_identity(id, graph)?;
         let raw = self.load_json("graphs", id)?;
-        let expected = identity(graph);
-        // The writer stores the same compact JSON that identity hashes. Check
-        // the current row on every search, without building a second graph.
-        if hash(&raw) == expected {
+        if matches_compact_json(&raw, graph)? {
             return Ok(true);
         }
-        // Preserve typed comparison for older or differently formatted rows.
         let stored: Graph = serde_json::from_str(&raw)?;
         Self::validate_graph_identity(id, &stored)?;
-        Ok(identity(&stored) == expected)
+        Ok(identity(&stored) == identity(graph))
     }
 
     fn validate_graph_identity(id: &str, graph: &Graph) -> Result<()> {

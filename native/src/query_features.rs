@@ -68,8 +68,7 @@ pub fn files_list(
     let options = FilesListOptions::parse(args)?;
     store.set_deadline(deadline)?;
     ensure!(
-        snapshot.workspace_id == store.workspace_id
-            && identity(&store.snapshot(&snapshot.id)?) == identity(snapshot),
+        store.snapshot_matches(snapshot)?,
         "Directory source manifest mismatch"
     );
     let source_scope = crate::capture::source_scope_policy(store, snapshot)?;
@@ -133,8 +132,7 @@ pub fn source_scope(
 ) -> Result<()> {
     store.set_deadline(deadline)?;
     ensure!(
-        snapshot.workspace_id == store.workspace_id
-            && identity(&store.snapshot(&snapshot.id)?) == identity(snapshot),
+        store.snapshot_matches(snapshot)?,
         "Search source manifest mismatch"
     );
     ensure!(
