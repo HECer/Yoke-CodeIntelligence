@@ -183,8 +183,8 @@ def vsix_entry(name: str) -> zipfile.ZipInfo:
 
 
 def main() -> None:
-    package = json.loads((ROOT / 'extensions/vscode/package.json').read_text())
-    runtime = json.loads((ROOT / 'package.json').read_text())
+    package = json.loads((ROOT / 'extensions/vscode/package.json').read_text(encoding='utf-8'))
+    runtime = json.loads((ROOT / 'package.json').read_text(encoding='utf-8'))
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--native-archive',type=Path)
     parser.add_argument('--include-typescript',action='store_true')

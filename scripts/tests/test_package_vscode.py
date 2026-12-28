@@ -12,6 +12,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 import warnings
+import xml.etree.ElementTree as ET
 import zipfile
 
 SPEC = importlib.util.spec_from_file_location(
@@ -77,6 +78,22 @@ class NativeVsix(unittest.TestCase):
                 mode = 0o755 if entry.filename == "extension/runtime/native/yoke" else 0o644
                 self.assertEqual(entry.create_system, 3)
                 self.assertEqual((entry.external_attr >> 16) & 0o777, mode)
+
+    def test_manifest_uses_utf8_regardless_of_host_text_encoding(self):
+        manifest = self.root / "extensions/vscode/package.json"
+        package = json.loads(manifest.read_bytes())
+        package["displayName"] = "Prüfung — 東京"
+        manifest.write_text(json.dumps(package, ensure_ascii=False), encoding="utf-8")
+        read_text = Path.read_text
+
+        def legacy_default(path, encoding=None, **kwargs):
+            return read_text(path, encoding=encoding or "cp1252", **kwargs)
+
+        with patch.object(Path, "read_text", legacy_default):
+            self.package()
+        with zipfile.ZipFile(self.output) as archive:
+            xml = ET.fromstring(archive.read("extension.vsixmanifest"))
+            self.assertEqual(xml.findtext(".//{*}DisplayName"), package["displayName"])
 
     def test_native_binary_remains_executable_in_unix_vsix(self):
         self.package()
