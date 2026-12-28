@@ -396,20 +396,24 @@ mod tests {
         assert_eq!(sequence, 2);
         assert_eq!(status(&path, &deadline()).unwrap()["phase"], "completed");
         let bytes = fs::read(&path).unwrap();
+        assert_completion_cooldown(&path, stamp, &bytes);
+    }
+
+    fn assert_completion_cooldown(path: &Path, stamp: u64, bytes: &[u8]) {
         for (time, error) in [
             (stamp - 1, "clock_regressed"),
             (stamp + 2999, "rate_limited"),
         ] {
             assert!(
-                format!("{}", admit_at(&path, time, &deadline()).err().unwrap()).contains(error)
+                format!("{}", admit_at(path, time, &deadline()).err().unwrap()).contains(error)
             );
-            assert_eq!(fs::read(&path).unwrap(), bytes);
+            assert_eq!(fs::read(path).unwrap(), bytes);
         }
-        let next = admit_at(&path, stamp + 3000, &deadline()).unwrap();
+        let next = admit_at(path, stamp + 3000, &deadline()).unwrap();
         assert_eq!(next.sequence, 3);
         drop(next);
         assert_eq!(
-            status(&path, &deadline()).unwrap()["phase"],
+            status(path, &deadline()).unwrap()["phase"],
             "pending_requires_explicit_recovery"
         );
     }
@@ -430,8 +434,10 @@ mod tests {
         let current = fs::read(&path).unwrap();
         assert_ne!(current, bytes);
         assert!(recover(&path, true, v["journalHash"].as_str().unwrap(), &deadline()).is_err());
-        assert!(admit(&path, true, &deadline()).is_err());
         assert_eq!(fs::read(&path).unwrap(), current);
+        assert_eq!(v["cooldownMs"], 3000);
+        // Durable writes can take longer than the cooldown on a busy disk.
+        assert_completion_cooldown(&path, v["completedAtMs"].as_u64().unwrap(), &current);
     }
     #[test]
     fn corrupt_partial_or_reordered_slots_are_never_reset_or_recovered() {
