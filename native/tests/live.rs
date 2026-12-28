@@ -267,6 +267,40 @@ fn actual_rust_analyzer_definition_references_and_rename() {
     )
     .unwrap();
     assert_eq!(definition["locations"][0]["text"], "helper", "{definition}");
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_yoke"))
+        .arg("--root")
+        .arg(dir.path())
+        .args([
+            "--timeout",
+            "60000",
+            "lsp",
+            "--command",
+            "rust-analyzer",
+            "--language",
+            "rust",
+            "--path",
+            "src/main.rs",
+            "--offset",
+            &offset.to_string(),
+            "--trust-server",
+            "--passive-profile",
+            "rust_analyzer",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let cli: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(cli["sourceExecutionAuthorized"], false);
+    assert_eq!(cli["snapshotId"], definition["snapshotId"]);
+    assert_eq!(
+        cli["locations"][0]["startByte"],
+        text.find("helper").unwrap()
+    );
+    assert_eq!(cli["locations"][0]["text"], "helper");
     let references = run(
         &mut engine,
         &server,

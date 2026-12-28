@@ -343,6 +343,7 @@ enum Operation {
         operation: String,
         new_name: Option<String>,
         trust_server: bool,
+        passive_profile: yoke::lsp::PassiveProfile,
     },
     Position {
         text: String,
@@ -606,6 +607,16 @@ enum ParsedGroup5 {
     },
 }
 
+fn parse_passive_profile(name: &str) -> Result<yoke::lsp::PassiveProfile, &'static str> {
+    use yoke::lsp::PassiveProfile;
+    match name {
+        "rust_analyzer" => Ok(PassiveProfile::RustAnalyzer),
+        "typescript_language_server" => Ok(PassiveProfile::TypescriptLanguageServer),
+        "jedi_language_server" => Ok(PassiveProfile::JediLanguageServer),
+        _ => Err("expected rust_analyzer, typescript_language_server or jedi_language_server"),
+    }
+}
+
 #[derive(Subcommand)]
 enum ParsedGroup6 {
     Apply {
@@ -645,6 +656,9 @@ enum ParsedGroup6 {
         new_name: Option<String>,
         #[arg(long)]
         trust_server: bool,
+        /// Measured server profile (rust_analyzer, typescript_language_server, jedi_language_server).
+        #[arg(long, value_parser = parse_passive_profile)]
+        passive_profile: yoke::lsp::PassiveProfile,
     },
     Position {
         #[arg(long)]
@@ -865,6 +879,7 @@ impl From<ParsedOperation> for Operation {
                     operation,
                     new_name,
                     trust_server,
+                    passive_profile,
                 } => Operation::Lsp {
                     command,
                     args,
@@ -874,6 +889,7 @@ impl From<ParsedOperation> for Operation {
                     operation,
                     new_name,
                     trust_server,
+                    passive_profile,
                 },
                 ParsedGroup6::Position {
                     text,
@@ -5840,15 +5856,22 @@ fn run(cli: Cli) -> Result<bool> {
             operation,
             new_name,
             trust_server,
+            passive_profile,
         } => {
-            let server = yoke::lsp::Server {
-                command,
-                args,
-                language,
-                trust: trust_server,
+            let server = yoke::lsp::ConfiguredServer {
+                server: yoke::lsp::Server {
+                    command,
+                    args,
+                    language,
+                    trust: trust_server,
+                },
+                configuration: yoke::lsp::HostConfiguration {
+                    passive_profile: Some(passive_profile),
+                    ..Default::default()
+                },
             };
             let (snapshot, graph) = engine.select(&arguments, &deadline)?;
-            let result = yoke::lsp::run_at(
+            let result = yoke::lsp::run_at_configured(
                 &mut engine,
                 &server,
                 &snapshot,
@@ -5859,6 +5882,7 @@ fn run(cli: Cli) -> Result<bool> {
                     operation: &operation,
                     new_name: new_name.as_deref(),
                 },
+                &json!({}),
                 &deadline,
             )?;
             print(&result)?;

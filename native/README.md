@@ -152,7 +152,7 @@ yoke --root /project --language-server-config /trusted/servers.json --trust-serv
 
 `offset` is an exact captured UTF-8 byte offset. The strict request cannot carry executable, trust, rename or ordinary search fields. See [semantic navigation](docs/semantic.md) for all operations and provider-attempt metrics. An actual rust-analyzer MCP test validates references against a historical snapshot after the original saved file changes.
 
-`ci_change_prepare` can also accept `rename: {entityId, newName}`. It runs against the exact requested snapshot and prepares a plan. Repository contents and MCP arguments cannot register commands or grant trust. One-shot operations use `yoke lsp --command rust-analyzer --language rust --path src/main.rs --offset 20 --operation references --trust-server`.
+`ci_change_prepare` can also accept `rename: {entityId, newName}`. It runs against the exact requested snapshot and prepares a plan. Repository contents and MCP arguments cannot register commands or grant trust. For a one-shot operation, choose a trusted executable and its [measured passive profile](docs/provider-authority.md). For example, after indexing, run `yoke lsp --command rust-analyzer --language rust --path src/main.rs --offset 20 --operation references --trust-server --passive-profile rust_analyzer`. Supply the UTF-8 byte offset of the symbol in the selected snapshot.
 
 Native semantic processes use Unix process groups / Windows jobs and bounded I/O. External servers still run with host privileges; this is process lifecycle management, not an OS sandbox. The Rust adapter disables rust-analyzer build-script/proc-macro execution and uses offline Cargo metadata settings, but host executables remain trusted.
 

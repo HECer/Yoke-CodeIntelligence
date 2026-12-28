@@ -5,6 +5,65 @@ use yoke::{
     capture::Deadline,
     lsp::{self, ConfiguredServer, HostConfiguration, SemanticRequest, Server},
 };
+
+#[test]
+fn one_shot_lsp_requires_a_single_measured_profile_and_independent_trust() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("main.rs"), "fn main() {}\n").unwrap();
+    Engine::open(dir.path())
+        .unwrap()
+        .index(&Deadline::new(20000))
+        .unwrap();
+    let refuse = |args: &[&str], reason: &str| {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_yoke"))
+            .arg("--root")
+            .arg(dir.path())
+            .args([
+                "lsp",
+                "--command",
+                "must-never-start",
+                "--language",
+                "rust",
+                "--path",
+                "main.rs",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success() && error.contains(reason),
+            "{args:?} {error}"
+        );
+    };
+    refuse(&["--trust-server"], "--passive-profile");
+    for profile in ["contract_fixture", "unknown", "rust_analyz\u{0435}r"] {
+        refuse(
+            &["--trust-server", "--passive-profile", profile],
+            "invalid value",
+        );
+    }
+    refuse(
+        &[
+            "--passive-profile",
+            "rust_analyzer",
+            "--passive-profile",
+            "rust_analyzer",
+        ],
+        "cannot be used multiple times",
+    );
+    refuse(
+        &["--passive-profile", "rust_analyzer"],
+        "Language server trust is required",
+    );
+    for profile in ["jedi_language_server", "typescript_language_server"] {
+        refuse(
+            &["--trust-server", "--passive-profile", profile],
+            "Selected passive profile does not cover this language",
+        );
+    }
+}
+
 #[test]
 fn passive_rust_omits_selectors_only_from_provider_copy_and_reports_original_hashes() {
     let root = tempfile::tempdir().unwrap();

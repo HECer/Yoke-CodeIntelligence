@@ -15,6 +15,13 @@ The latter defaults to false and is omitted when false, preserving historical
 configuration serialization. Historical absent permission is not an execution
 grant or evidence that a provider did not execute source.
 
+The one-shot `yoke lsp` command requires both `--trust-server` and an explicit
+`--passive-profile`. Choose `rust_analyzer` for Rust, `jedi_language_server`
+for Python, or `typescript_language_server` for TypeScript, JavaScript, TSX
+and JSX. Pass each server argument separately, for example
+`--server-arg=--stdio`. The caller must verify the executable and its arguments.
+The CLI rejects `contract_fixture` and cannot grant source execution.
+
 Rust's private provider tree omits captured `.cargo/config[.toml]`,
 `rust-toolchain[.toml]`, Rust Analyzer execution configuration selectors, and
 `rust-project.json` at every captured directory depth (case-insensitive matching).
