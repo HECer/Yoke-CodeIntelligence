@@ -664,6 +664,24 @@ impl Engine {
                     json!({"snapshot":snapshot,"coverage":graph.coverage,"diagnostics":graph.diagnostics,"entities":graph.entities.len(),"observations":graph.observations.len(),"parsedFiles":parsed,"reusedFiles":reused}),
                 );
             }
+            // Only ordinary symbol searches can use the manifests directly.
+            // Provider, graph-view and workspace-qualified queries have their own scope rules.
+            if tool == "ci_find"
+                && args.get("languageServer").is_none()
+                && args["kind"].as_str().unwrap_or("symbol") == "symbol"
+                && self.symbol_workspace_folders.is_none()
+                && let Some(id) = args["snapshotId"].as_str()
+            {
+                let (snapshot, graph) = self.store.saved_search_inputs(id)?;
+                deadline.check()?;
+                return query_features::symbols_find_verified(
+                    &self.store,
+                    &snapshot,
+                    &graph,
+                    &args,
+                    &deadline,
+                );
+            }
             let (snapshot, graph) = self.select(&args, &deadline)?;
             sid = Some(snapshot.id.clone());
             match tool {

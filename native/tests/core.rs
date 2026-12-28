@@ -26,6 +26,74 @@ fn invoke(engine: &mut Engine, name: &str, args: Value) -> Value {
 }
 
 #[test]
+fn saved_symbol_search_reads_a_fresh_valid_pair_without_recapturing() {
+    let (dir, mut engine) = fixture();
+    let deadline = yoke::capture::Deadline::new(30_000);
+    let (snapshot, mut graph, _, _) = engine.index(&deadline).unwrap();
+    let args = json!({"snapshotId":snapshot.id,"query":"helper","limit":5});
+    let expected = yoke::query::find(&engine.store, &snapshot, &graph, &args, &deadline).unwrap();
+    assert!(!expected["items"].as_array().unwrap().is_empty());
+    fs::write(dir.path().join("main.rs"), "fn changed() {}").unwrap();
+    let search = |engine: &mut Engine| engine.invoke("ci_find", args.clone()).unwrap();
+    let replace = |engine: &Engine, sql: &str, raw: String| {
+        assert_eq!(
+            engine.store.db.execute(sql, [&raw, &snapshot.id]).unwrap(),
+            1
+        );
+    };
+    let update_graph = "UPDATE graphs SET value=?1 WHERE id=?2";
+    let update_snapshot = "UPDATE snapshots SET value=?1 WHERE id=?2";
+    let original = search(&mut engine);
+    assert_eq!(original["snapshotId"], snapshot.id);
+    assert_eq!(original["data"], expected);
+    replace(
+        &engine,
+        update_graph,
+        serde_json::to_string_pretty(&graph).unwrap(),
+    );
+    assert_eq!(search(&mut engine)["data"], expected);
+
+    let mut altered = snapshot.clone();
+    altered.workspace_id = "0".repeat(64);
+    replace(
+        &engine,
+        update_snapshot,
+        serde_json::to_string(&altered).unwrap(),
+    );
+    assert_eq!(search(&mut engine)["status"], "error");
+    altered = snapshot.clone();
+    altered.id = "0".repeat(64);
+    replace(
+        &engine,
+        update_snapshot,
+        serde_json::to_string(&altered).unwrap(),
+    );
+    assert_eq!(search(&mut engine)["status"], "error");
+    replace(
+        &engine,
+        update_snapshot,
+        serde_json::to_string(&snapshot).unwrap(),
+    );
+    assert_eq!(search(&mut engine)["data"], expected);
+
+    graph.entities[0].snapshot_id = "0".repeat(64);
+    replace(
+        &engine,
+        update_graph,
+        serde_json::to_string(&graph).unwrap(),
+    );
+    assert_eq!(search(&mut engine)["status"], "error");
+    replace(&engine, update_graph, "{".into());
+    assert_eq!(search(&mut engine)["status"], "error");
+    engine
+        .store
+        .db
+        .execute("DELETE FROM graphs WHERE id=?1", [&snapshot.id])
+        .unwrap();
+    assert_eq!(search(&mut engine)["status"], "error");
+}
+
+#[test]
 fn search_rechecks_snapshot_content_and_workspace_after_loading() {
     let (_dir, mut engine) = fixture();
     let deadline = yoke::capture::Deadline::new(30_000);
@@ -100,8 +168,7 @@ fn search_rechecks_graph_bytes_and_snapshot_members_on_every_call() {
     replace(serde_json::to_string_pretty(&graph).unwrap());
     assert_eq!(search(&graph).unwrap(), original);
 
-    // Exercise both writes larger than the comparison buffer and a mismatch
-    // in the short tail, after the long prefix has already matched.
+    // A long shared Unicode prefix must not hide a change at the end.
     let mut large = graph.clone();
     large.coverage.limitations.push("π".repeat(20_000));
     large.coverage.limitations.push("tail".into());
