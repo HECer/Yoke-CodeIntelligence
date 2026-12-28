@@ -60,6 +60,24 @@ class NativeVsix(unittest.TestCase):
         with patch.object(MODULE, "ROOT", self.root), patch.object(sys, "argv", args), contextlib.redirect_stdout(io.StringIO()):
             MODULE.main()
 
+    def test_identical_payloads_ignore_checkout_and_build_timestamps(self):
+        extension = self.root / "extensions/vscode/extension.cjs"
+        os.utime(extension, (946684800, 946684800))
+        self.package()
+        first = self.output.read_bytes()
+
+        os.utime(extension, (1735689600, 1735689600))
+        self.output = self.root / "rebuilt.vsix"
+        self.package()
+        self.assertEqual(hashlib.sha256(first).digest(), hashlib.sha256(self.output.read_bytes()).digest())
+        with zipfile.ZipFile(self.output) as archive:
+            entries = archive.infolist()
+            self.assertEqual(len({entry.date_time for entry in entries}), 1)
+            for entry in entries:
+                mode = 0o755 if entry.filename == "extension/runtime/native/yoke" else 0o644
+                self.assertEqual(entry.create_system, 3)
+                self.assertEqual((entry.external_attr >> 16) & 0o777, mode)
+
     def test_native_binary_remains_executable_in_unix_vsix(self):
         self.package()
         with zipfile.ZipFile(self.output) as archive:

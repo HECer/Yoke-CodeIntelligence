@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import struct
 import xml.etree.ElementTree as ET
 import zipfile
@@ -171,6 +172,16 @@ def read_native_zip(source, expected_entries, version, targets, unique_object, r
         return target, {'extension/runtime/native/' + name: data for name, data in files.items()}
 
 
+def vsix_entry(name: str) -> zipfile.ZipInfo:
+    # Keep manifests, checkout files and embedded runtime on the same fixed clock.
+    entry = zipfile.ZipInfo(name, date_time=(2026, 10, 14, 0, 0, 0))
+    entry.create_system = 3
+    entry.compress_type = zipfile.ZIP_DEFLATED
+    mode = 0o100755 if name == 'extension/runtime/native/yoke' else 0o100644
+    entry.external_attr = mode << 16
+    return entry
+
+
 def main() -> None:
     package = json.loads((ROOT / 'extensions/vscode/package.json').read_text())
     runtime = json.loads((ROOT / 'package.json').read_text())
@@ -241,22 +252,22 @@ def main() -> None:
     for ext in sorted(extensions):
         ET.SubElement(content_types, 'Default', Extension=ext,
                       ContentType=types.get(ext, 'application/octet-stream'))
-    for name in [*files,*native_files]:
+    for name in sorted([*files, *native_files]):
         if not Path(name).suffix:
             ET.SubElement(content_types, 'Override', PartName='/' + name,
                           ContentType='text/plain')
     output.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(output, 'x', zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
-        archive.writestr('extension.vsixmanifest', ET.tostring(manifest, encoding='utf-8', xml_declaration=True))
-        archive.writestr('[Content_Types].xml', ET.tostring(content_types, encoding='utf-8', xml_declaration=True))
-        for name, source in files.items():
-            archive.write(source, name)
-        for name,data in native_files.items():
-            entry=zipfile.ZipInfo(name,date_time=(2026,10,14,0,0,0))
-            entry.create_system=3
-            entry.compress_type=zipfile.ZIP_DEFLATED
-            entry.external_attr=(0o100755 if name=='extension/runtime/native/yoke' else 0o100644)<<16
-            archive.writestr(entry,data)
+    with zipfile.ZipFile(output, 'x') as archive:
+        for name, element in [('extension.vsixmanifest', manifest), ('[Content_Types].xml', content_types)]:
+            data = ET.tostring(element, encoding='utf-8', xml_declaration=True)
+            archive.writestr(vsix_entry(name), data)
+        for name, source in sorted(files.items()):
+            entry = vsix_entry(name)
+            entry.file_size = source.stat().st_size
+            with source.open('rb') as src, archive.open(entry, 'w') as dst:
+                shutil.copyfileobj(src, dst)
+        for name, data in sorted(native_files.items()):
+            archive.writestr(vsix_entry(name), data)
     with zipfile.ZipFile(output) as archive:
         if archive.testzip() is not None:
             raise SystemExit('ZIP integrity validation failed')
