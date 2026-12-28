@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { mkdirSync, symlinkSync, writeFileSync, unlinkSync } from 'node:fs';
+import { mkdirSync, readdirSync, symlinkSync, writeFileSync, unlinkSync } from 'node:fs';
 import { TextIndex, CursorCodec, Deadline, stable, hash, isTestPath } from '../dist/core/util.js';
 import { normalizePath, safePath, glob, secretLike } from '../dist/core/paths.js';
 import { Store } from '../dist/store/store.js';
@@ -94,24 +94,50 @@ test('request budgets do not change semantic snapshot identities', t => {
     }
 });
 test('snapshots are root/workspace isolated', t => { const a = fixture(t, { 'a.ts': 'x' }), b = fixture(t, { 'a.ts': 'x' }); const s = a.snapshot(); assert.notEqual(s.workspaceId, b.snapshot().workspaceId); assert.throws(() => b.ws.store.snapshot(s.id)); });
-test('parent, leaf and dangling symbolic links are denied', { skip: process.platform === 'win32' ? 'Creating symlinks requires elevated Windows privilege' : false }, t => {
+function createTestSymlink(t, target, link, type) {
+    try {
+        symlinkSync(target, link, type);
+        return true;
+    } catch (error) {
+        if (process.platform !== 'win32' || error.code !== 'EPERM' || error.syscall !== 'symlink')
+            throw error;
+        t.skip('Windows denied creation of the ' + type + ' symlink fixture');
+        return false;
+    }
+}
+
+for (const type of process.platform === 'win32' ? ['dir', 'junction'] : ['dir']) {
+    test(`workspace and CAS refuse directory links (${type})`, t => {
+        const f = fixture(t, { 'source/a.ts': 'x' });
+        const target = join(f.root, 'source');
+        if (!createTestSymlink(t, target, join(f.root, 'link'), type)) return;
+        assert.throws(() => safePath(f.root, 'link'), { code: 'PATH_DENIED' });
+        assert.throws(() => safePath(f.root, 'link/a.ts'), { code: 'PATH_DENIED' });
+        assert.deepEqual(f.snapshot().files.map(file => file.path), ['source/a.ts']);
+        assert.throws(() => new Store(join(f.root, 'link')), { code: 'PATH_DENIED' });
+        const prefix = join(f.ws.store.directory, 'blobs', hash('payload').slice(0, 2));
+        symlinkSync(target, prefix, type);
+        assert.throws(() => f.ws.store.putBlob('payload'), { code: 'PATH_DENIED' });
+        assert.deepEqual(readdirSync(target), ['a.ts']);
+    });
+}
+
+test('file and dangling symbolic links are denied', t => {
     const f = fixture(t, { 'a.ts': 'x' });
-    symlinkSync(f.root, join(f.root, 'link'), 'dir');
-    symlinkSync(join(f.root, 'missing'), join(f.root, 'dangling'));
-    assert.throws(() => safePath(f.root, 'link/a.ts'));
-    assert.throws(() => safePath(f.root, 'dangling'));
-    assert(!f.snapshot().files.some(x => x.path === 'dangling'));
+    if (!createTestSymlink(t, join(f.root, 'a.ts'), join(f.root, 'alias.ts'), 'file')) return;
+    symlinkSync(join(f.root, 'missing'), join(f.root, 'dangling'), 'file');
+    assert.throws(() => safePath(f.root, 'alias.ts'), { code: 'PATH_DENIED' });
+    assert.throws(() => safePath(f.root, 'dangling'), { code: 'PATH_DENIED' });
+    assert.deepEqual(f.snapshot().files.map(file => file.path), ['a.ts']);
 });
-test('SQLite state and CAS path symbolic links are refused', { skip: process.platform === 'win32' }, t => {
+
+test('SQLite state refuses a symbolic link to a source file', t => {
     const f = fixture(t, { 'a.ts': 'x' });
-    const digest = hash('payload');
-    const prefix = join(f.ws.store.directory, 'blobs', digest.slice(0, 2));
-    symlinkSync(f.root, prefix, 'dir');
-    assert.throws(() => f.ws.store.putBlob('payload'));
     const bad = join(f.root, 'bad-state');
     mkdirSync(bad);
-    symlinkSync(join(f.root, 'a.ts'), join(bad, 'index.sqlite'));
-    assert.throws(() => new Store(bad));
+    if (!createTestSymlink(t, join(f.root, 'a.ts'), join(bad, 'index.sqlite'), 'file')) return;
+    assert.throws(() => new Store(bad), { code: 'PATH_DENIED' });
+    assert.equal(f.read('a.ts'), 'x');
 });
 test('CAS integrity failure is visible, not silently reused', t => { const f = fixture(t, { 'a.ts': 'x' }); const s = f.snapshot(); writeFileSync(f.ws.store.blobPath(s.files[0].hash), 'tampered'); assert.throws(() => f.ws.read(s, 'a.ts'), e => e.code === 'CORRUPT_BLOB'); });
 test('schema validator rejects undeclared authority and invalid numbers', () => {
