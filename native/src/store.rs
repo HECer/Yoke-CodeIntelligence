@@ -24,6 +24,12 @@ mod read_only;
 mod schema;
 pub use opening::{OpeningObservations, OpeningPhase};
 
+/// Retain a single decoded graph, never a permission or a query result.
+#[derive(Default)]
+pub(crate) struct SearchCache {
+    entry: Option<(String, std::sync::Arc<Graph>)>,
+}
+
 pub struct Store {
     pub dir: PathBuf,
     pub db: Connection,
@@ -580,7 +586,11 @@ impl Store {
 
     // Both manifests come from the same SQLite read snapshot. Deserialize
     // directly from the row, without copying either JSON document into a String.
-    pub(crate) fn saved_search_inputs(&self, id: &str) -> Result<(Snapshot, Graph)> {
+    pub(crate) fn saved_search_inputs(
+        &self,
+        id: &str,
+        cache: &mut SearchCache,
+    ) -> Result<(Snapshot, std::sync::Arc<Graph>)> {
         ensure!(valid_id(id), "Invalid snapshot ID");
         let mut statement = self.db.prepare_cached(
             "SELECT s.value, g.value FROM snapshots s JOIN graphs g ON g.id=s.id WHERE s.id=?1",
@@ -589,8 +599,21 @@ impl Store {
         let row = rows.next()?.context("Snapshot or graph not found")?;
         let snapshot: Snapshot = serde_json::from_str(row.get_ref(0)?.as_str()?)?;
         self.validate_snapshot_identity(id, &snapshot)?;
-        let graph: Graph = serde_json::from_str(row.get_ref(1)?.as_str()?)?;
+        let raw = row.get_ref(1)?.as_str()?;
+        // Reread the actual row even for the same ID. External writers and
+        // repairs can replace it between requests on a long-lived session.
+        let digest = (raw.len() <= 96 * 1024 * 1024).then(|| hash(raw));
+        if let Some((previous, graph)) = &cache.entry
+            && graph.snapshot_id == id
+            && digest.as_ref() == Some(previous)
+        {
+            return Ok((snapshot, graph.clone()));
+        }
+        cache.entry = None;
+        let graph: Graph = serde_json::from_str(raw)?;
         Self::validate_graph_identity(id, &graph)?;
+        let graph = std::sync::Arc::new(graph);
+        cache.entry = digest.map(|key| (key, graph.clone()));
         Ok((snapshot, graph))
     }
 

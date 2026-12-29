@@ -145,6 +145,7 @@ use store::Store;
 pub use validation::validate;
 
 pub struct Engine {
+    search_cache: store::SearchCache,
     pub(crate) git_repository_host: Option<git_workflows::repository_host::Host>,
     pub(crate) backend_servers: BTreeMap<String, lsp::ConfiguredServer>,
     pub(crate) selected_backends: Option<Vec<String>>,
@@ -241,6 +242,7 @@ impl Engine {
             None => Store::open_with_timeout(&root, timeout)?,
         };
         Ok(Self {
+            search_cache: Default::default(),
             git_repository_host: None,
             backend_servers: BTreeMap::new(),
             selected_backends: None,
@@ -665,16 +667,22 @@ impl Engine {
                     json!({"snapshot":snapshot,"coverage":graph.coverage,"diagnostics":graph.diagnostics,"entities":graph.entities.len(),"observations":graph.observations.len(),"parsedFiles":parsed,"reusedFiles":reused}),
                 );
             }
-            // Only ordinary symbol searches can use the manifests directly.
+            // Plain saved traces and symbol searches can use the manifests directly.
             // Provider, graph-view and workspace-qualified queries have their own scope rules.
-            if tool == "ci_find"
-                && args.get("languageServer").is_none()
-                && args["kind"].as_str().unwrap_or("symbol") == "symbol"
-                && self.symbol_workspace_folders.is_none()
+            if (tool == "ci_trace"
+                || (tool == "ci_find"
+                    && args.get("languageServer").is_none()
+                    && args["kind"].as_str().unwrap_or("symbol") == "symbol"
+                    && self.symbol_workspace_folders.is_none()))
                 && let Some(id) = args["snapshotId"].as_str()
             {
-                let (snapshot, graph) = self.store.saved_search_inputs(id)?;
+                let (snapshot, graph) =
+                    self.store.saved_search_inputs(id, &mut self.search_cache)?;
                 deadline.check()?;
+                if tool == "ci_trace" {
+                    sid = Some(snapshot.id.clone());
+                    return alias_trace::trace(&self.store, &snapshot, &graph, &args, &deadline);
+                }
                 return query_features::symbols_find_verified(
                     &self.store,
                     &snapshot,
@@ -801,7 +809,7 @@ impl Engine {
                 }
                 "ci_find" => query::find(&self.store, &snapshot, &graph, &args, &deadline),
                 "ci_read" => query::read(&self.store, &snapshot, &graph, &args),
-                "ci_trace" => alias_trace::trace(&self.store, &snapshot, graph, &args, &deadline),
+                "ci_trace" => alias_trace::trace(&self.store, &snapshot, &graph, &args, &deadline),
                 "ci_context" => {
                     let mut data =
                         query::context(&self.store, &snapshot, &graph, &args, &deadline)?;

@@ -371,6 +371,20 @@ pub(crate) fn find_base(
     )
 }
 pub fn trace(graph: &Graph, args: &Value, deadline: &Deadline) -> Result<Value> {
+    trace_with_overrides(graph, args, deadline, &HashMap::new())
+}
+
+pub(crate) fn trace_with_overrides(
+    graph: &Graph,
+    args: &Value,
+    deadline: &Deadline,
+    replacements: &HashMap<usize, crate::model::Observation>,
+) -> Result<Value> {
+    let edge_at = |index: usize| {
+        replacements
+            .get(&index)
+            .unwrap_or(&graph.observations[index])
+    };
     let ids = args["entityIds"]
         .as_array()
         .ok_or_else(|| anyhow::anyhow!("entityIds required"))?;
@@ -394,7 +408,8 @@ pub fn trace(graph: &Graph, args: &Value, deadline: &Deadline) -> Result<Value> 
     let mut selected = HashSet::new();
     let mut truncated = false;
     let mut adjacency: HashMap<&str, Vec<usize>> = HashMap::new();
-    for (index, edge) in graph.observations.iter().enumerate() {
+    for index in 0..graph.observations.len() {
+        let edge = edge_at(index);
         if relations.is_some_and(|r| !r.iter().any(|v| v == &edge.relation))
             || resolutions.is_some_and(|r| !r.iter().any(|v| v == &edge.resolution))
         {
@@ -414,7 +429,7 @@ pub fn trace(graph: &Graph, args: &Value, deadline: &Deadline) -> Result<Value> 
         for id in frontier {
             deadline.check()?;
             for index in adjacency.get(id.as_str()).into_iter().flatten() {
-                let edge = &graph.observations[*index];
+                let edge = edge_at(*index);
                 let other = if edge.source == id {
                     edge.target.as_ref()
                 } else {
@@ -443,7 +458,7 @@ pub fn trace(graph: &Graph, args: &Value, deadline: &Deadline) -> Result<Value> 
         .iter()
         .enumerate()
         .filter(|(i, _)| selected.contains(i))
-        .map(|(_, e)| e)
+        .map(|(i, _)| edge_at(i))
         .collect();
     let evidence_ids: HashSet<_> = observations.iter().flat_map(|e| &e.evidence_ids).collect();
     let evidence: Vec<_> = graph

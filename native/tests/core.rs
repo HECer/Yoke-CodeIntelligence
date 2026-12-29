@@ -374,3 +374,33 @@ fn context_and_graph_analytics_are_source_bound() {
             .all(|i| i["score"].as_f64().unwrap().is_finite())
     );
 }
+
+#[test]
+fn warm_trace_rechecks_rows_replaced_by_a_different_connection() {
+    let (_dir, mut engine) = fixture();
+    let (snapshot, mut graph, _, _) = engine.index(&yoke::capture::Deadline::new(30000)).unwrap();
+    let helper = graph.entities.iter().find(|e| e.name == "helper").unwrap();
+    let args = json!({"snapshotId":snapshot.id, "entityIds":[helper.id], "depth":1,
+                      "direction":"in", "relations":["calls"]});
+    let trace = |engine: &mut Engine| engine.invoke("ci_trace", args.clone()).unwrap();
+    let first = trace(&mut engine);
+    assert_eq!(first["data"]["observations"].as_array().unwrap().len(), 2);
+    assert_eq!(trace(&mut engine)["data"], first["data"]);
+    let writer = rusqlite::Connection::open(engine.store.db.path().unwrap()).unwrap();
+    let replace = |raw: &str| {
+        assert_eq!(
+            writer
+                .execute(
+                    "UPDATE graphs SET value=?1 WHERE id=?2",
+                    [raw, snapshot.id.as_str()]
+                )
+                .unwrap(),
+            1
+        );
+    };
+    graph.observations.clear();
+    replace(&serde_json::to_string(&graph).unwrap());
+    assert_eq!(trace(&mut engine)["data"]["observations"], json!([]));
+    replace("{}");
+    assert_eq!(trace(&mut engine)["status"], "error");
+}

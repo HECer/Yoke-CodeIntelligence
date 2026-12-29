@@ -94,10 +94,11 @@ fn candidate<'a>(config: &Value, module: &str, paths: &HashSet<&'a str>) -> Opti
 pub(crate) fn trace(
     store: &Store,
     snapshot: &Snapshot,
-    mut graph: Graph,
+    graph: &Graph,
     args: &Value,
     deadline: &Deadline,
 ) -> Result<Value> {
+    let mut replacements = HashMap::new();
     let mut status = None;
     if let Some(file) = snapshot.files.iter().find(|f| f.path == "tsconfig.json")
         && args["relations"]
@@ -114,15 +115,21 @@ pub(crate) fn trace(
             let view = scope.source_view(&file.path)?;
             match crate::json::parse(view.text().as_bytes(), MAX_CONFIG) {
                 Ok(config) if config.get("extends").is_some() => "unsupported_extends",
-                Ok(config) if config["compilerOptions"]["paths"].is_object() => {
-                    supplement(&scope, snapshot, &mut graph, args, &config, deadline)?
-                }
+                Ok(config) if config["compilerOptions"]["paths"].is_object() => supplement(
+                    &scope,
+                    snapshot,
+                    graph,
+                    args,
+                    &config,
+                    deadline,
+                    &mut replacements,
+                )?,
                 Ok(_) => "no_paths",
                 Err(_) => "unsupported_config",
             }
         });
     }
-    let mut result = crate::query::trace(&graph, args, deadline)?;
+    let mut result = crate::query::trace_with_overrides(graph, args, deadline, &replacements)?;
     if let Some(status) = status {
         result["pathResolution"] = serde_json::json!({
             "producer": PRODUCER, "status": status, "complete": false
@@ -134,10 +141,11 @@ pub(crate) fn trace(
 fn supplement(
     scope: &capture::CapturedSourceScope<'_>,
     snapshot: &Snapshot,
-    graph: &mut Graph,
+    graph: &Graph,
     args: &Value,
     config: &Value,
     deadline: &Deadline,
+    replacements: &mut HashMap<usize, crate::model::Observation>,
 ) -> Result<&'static str> {
     let paths: HashSet<_> = snapshot.files.iter().map(|f| f.path.as_str()).collect();
     let entities: HashMap<_, _> = graph.entities.iter().map(|e| (e.id.as_str(), e)).collect();
@@ -227,7 +235,7 @@ fn supplement(
     }
     let resolver = Resolver::new(&relevant, records, deadline)?;
     let evidence: HashMap<_, _> = graph.evidence.iter().map(|e| (e.id.as_str(), e)).collect();
-    for edge in &mut graph.observations {
+    for (index, edge) in graph.observations.iter().enumerate() {
         if edge.relation != "calls" || edge.target.is_some() {
             continue;
         }
@@ -244,10 +252,12 @@ fn supplement(
         let Some(target) = resolver.named_call_target(site, &edge.target_label, modules) else {
             continue;
         };
+        let mut edge = edge.clone();
         edge.id = identity(&(PRODUCER, &edge.id, target));
         edge.target = Some(target.to_owned());
         edge.resolution = "heuristic".into();
         edge.producer = PRODUCER.into();
+        replacements.insert(index, edge);
     }
     Ok("heuristic")
 }
