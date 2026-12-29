@@ -55,7 +55,7 @@
     "bench:paired": "node benchmarks/paired.mjs"
   },
   "dependencies": {
-    "@types/node": "25.1.0",
+    "@types/node": "26.6.12",
     "typescript": "5.8.3"
   },
   "repository": {
