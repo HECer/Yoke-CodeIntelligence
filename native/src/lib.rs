@@ -1,4 +1,5 @@
 pub mod agent_repl;
+mod alias_trace;
 pub mod analysis;
 mod arxiv_rate;
 pub mod arxiv_source;
@@ -800,7 +801,7 @@ impl Engine {
                 }
                 "ci_find" => query::find(&self.store, &snapshot, &graph, &args, &deadline),
                 "ci_read" => query::read(&self.store, &snapshot, &graph, &args),
-                "ci_trace" => query::trace(&graph, &args, &deadline),
+                "ci_trace" => alias_trace::trace(&self.store, &snapshot, graph, &args, &deadline),
                 "ci_context" => {
                     let mut data =
                         query::context(&self.store, &snapshot, &graph, &args, &deadline)?;

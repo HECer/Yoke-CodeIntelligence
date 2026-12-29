@@ -19,6 +19,11 @@ pub struct ResolutionData {
     pub uses: Vec<Use>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub callable_arities: Vec<CallableArity>,
+    // Query-only syntax facts. Do not change serialized extraction epochs.
+    #[serde(skip)]
+    direct_exports: HashMap<String, ParameterRange>,
+    #[serde(skip)]
+    value_imports: HashSet<(usize, String)>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -65,6 +70,8 @@ pub enum BindingTarget {
 pub struct Use {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub argument_count: Option<usize>,
+    #[serde(skip)]
+    ts_arguments: Option<usize>,
     pub start: usize,
     pub end: usize,
     pub scope: usize,
@@ -408,6 +415,67 @@ fn rust_import(
     }
 }
 
+#[derive(Clone, Debug, Default)]
+struct ParameterRange {
+    minimum: usize,
+    maximum: Option<usize>,
+}
+
+impl ParameterRange {
+    fn from_function(declaration: Node<'_>, source: &str) -> Self {
+        let Some(params) = declaration.child_by_field_name("parameters") else {
+            return Self::default();
+        };
+        let mut minimum = 0;
+        let mut count = 0;
+        for param in params.named_children(&mut params.walk()) {
+            if param.kind() == "comment" {
+                continue;
+            }
+            let pattern = param.child_by_field_name("pattern").unwrap_or(param);
+            if text(pattern, source) == "this" {
+                continue;
+            }
+            if pattern.kind() == "rest_pattern" || param.kind() == "rest_pattern" {
+                return Self {
+                    minimum,
+                    maximum: None,
+                };
+            }
+            count += 1;
+            if param.kind() != "optional_parameter" && param.child_by_field_name("value").is_none()
+            {
+                minimum = count;
+            }
+        }
+        Self {
+            minimum,
+            maximum: Some(count),
+        }
+    }
+}
+
+fn ts_argument_count(node: Node<'_>) -> Option<usize> {
+    let args = node.child_by_field_name("arguments")?;
+    if args.kind() != "arguments" {
+        return None;
+    }
+    let mut count = 0;
+    for arg in args.named_children(&mut args.walk()) {
+        match arg.kind() {
+            "spread_element" => return None,
+            "comment" => (),
+            _ => count += 1,
+        }
+    }
+    Some(count)
+}
+
+fn has_token(node: Node<'_>, token: &str) -> bool {
+    node.children(&mut node.walk())
+        .any(|child| child.kind() == token)
+}
+
 /// Add bounded scoped metadata and source-anchored non-call references to an extraction.
 pub fn enrich(
     root: Node<'_>,
@@ -437,6 +505,26 @@ pub fn enrich_at(
         language: file.language.clone(),
         ..ResolutionData::default()
     };
+    if matches!(
+        file.language.as_str(),
+        "typescript" | "tsx" | "javascript" | "jsx"
+    ) {
+        for statement in root.named_children(&mut root.walk()) {
+            if statement.kind() == "export_statement"
+                && !has_token(statement, "default")
+                && let Some(decl) = statement.child_by_field_name("declaration")
+                && decl.kind() == "function_declaration"
+                && let Some(name) = decl.child_by_field_name("name")
+            {
+                let range = if matches!(file.language.as_str(), "typescript" | "tsx") {
+                    ParameterRange::from_function(decl, source)
+                } else {
+                    ParameterRange::default()
+                };
+                data.direct_exports.insert(text(name, source).into(), range);
+            }
+        }
+    }
     data.scopes.push(Scope {
         start: 0,
         end: source.len(),
@@ -794,6 +882,10 @@ pub fn enrich_at(
                     if import.kind() == "import_specifier" {
                         if let Some(symbol) = import.child_by_field_name("name") {
                             let alias = import.child_by_field_name("alias").unwrap_or(symbol);
+                            if !has_token(*node, "type") && !has_token(import, "type") {
+                                data.value_imports
+                                    .insert((node.start_byte(), text(alias, source).into()));
+                            }
                             push_binding(
                                 &mut data,
                                 scope,
@@ -968,6 +1060,11 @@ pub fn enrich_at(
             }
             let label = text(target, source).to_string();
             data.uses.push(Use {
+                ts_arguments: if matches!(file.language.as_str(), "typescript" | "tsx") {
+                    ts_argument_count(*node)
+                } else {
+                    None
+                },
                 argument_count: if epoch == crate::analysis::AnalyzerEpoch::V9
                     && file.language == "commonlisp"
                 {
@@ -1146,6 +1243,7 @@ pub fn enrich_at(
             end_line: line_starts.partition_point(|start| *start < node.end_byte()),
         });
         data.uses.push(Use {
+            ts_arguments: None,
             argument_count: None,
             start: node.start_byte(),
             end: node.end_byte(),
@@ -1757,6 +1855,55 @@ impl<'a> Resolver<'a> {
             .insert(cache_key, Some(found.clone()));
         found
     }
+    pub(crate) fn named_call_target(
+        &self,
+        site: &crate::model::Evidence,
+        label: &str,
+        imports: &HashMap<String, &str>,
+    ) -> Option<&str> {
+        let path = &site.path;
+        let usage = self.uses.get(&(
+            path.clone(),
+            site.start_byte,
+            site.end_byte,
+            "calls".into(),
+            label.into(),
+        ))?;
+        if usage.receiver.is_some() || usage.type_reference {
+            return None;
+        }
+        let binding = self.binding(path, usage.scope, &usage.name, usage.start)?;
+        let BindingTarget::Import {
+            module,
+            symbol: Some(name),
+        } = &binding.target
+        else {
+            return None;
+        };
+        let target = *imports.get(module)?;
+        if !self
+            .data
+            .get(path)?
+            .value_imports
+            .contains(&(binding.defined_at, usage.name.clone()))
+        {
+            return None;
+        }
+        let [entity] = self.names.get(&(target.into(), name.clone()))?.as_slice() else {
+            return None;
+        };
+        if entity.kind != "function" || !self.top_level(entity) {
+            return None;
+        }
+        let range = self.data.get(target)?.direct_exports.get(name)?;
+        if let Some(count) = usage.ts_arguments
+            && (count < range.minimum || range.maximum.is_some_and(|limit| count > limit))
+        {
+            return None;
+        }
+        Some(&entity.id)
+    }
+
     pub fn resolve(&self, path: &str, raw: &RawEdge) -> Result<Option<Vec<String>>> {
         self.deadline.check()?;
         self.work.set(0);
