@@ -7,6 +7,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 use yoke::{
     capture::Deadline,
@@ -102,7 +103,35 @@ struct FileSelection {
 struct Loaded {
     path: PathBuf,
     bytes: Vec<u8>,
-    _held: Vec<File>,
+    file: File,
+    _parents: Vec<Arc<File>>,
+}
+
+// Each read still opens and validates the whole ancestor chain. Share only
+// already-open Unix directories, by physical identity, within this batch.
+#[derive(Default)]
+struct ParentGuards {
+    #[cfg(unix)]
+    directories: std::collections::BTreeMap<(u64, u64), Arc<File>>,
+}
+
+impl ParentGuards {
+    fn retain(&mut self, directory: File) -> Result<Arc<File>> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let metadata = directory.metadata()?;
+            ensure!(metadata.is_dir(), "session_config_parent_required");
+            let key = (metadata.dev(), metadata.ino());
+            Ok(self
+                .directories
+                .entry(key)
+                .or_insert_with(|| Arc::new(directory))
+                .clone())
+        }
+        #[cfg(not(unix))]
+        Ok(Arc::new(directory))
+    }
 }
 #[cfg(windows)]
 fn single_link(file: &File) -> Result<bool> {
@@ -144,10 +173,7 @@ fn single_link(_file: &File) -> Result<bool> {
     anyhow::bail!("session_config_file_identity_unavailable")
 }
 fn loaded_identity(loaded: &Loaded) -> Result<(u64, u64)> {
-    let file = loaded
-        ._held
-        .last()
-        .ok_or_else(|| anyhow::anyhow!("session_config_file_identity_unavailable"))?;
+    let file = &loaded.file;
     #[cfg(windows)]
     {
         use std::{ffi::c_void, os::windows::io::AsRawHandle};
@@ -194,9 +220,17 @@ fn loaded_identity(loaded: &Loaded) -> Result<(u64, u64)> {
     }
 }
 fn read(path: &Path, cap: usize, deadline: &Deadline) -> Result<Loaded> {
+    read_with_parents(path, cap, deadline, &mut ParentGuards::default())
+}
+fn read_with_parents(
+    path: &Path,
+    cap: usize,
+    deadline: &Deadline,
+    parents: &mut ParentGuards,
+) -> Result<Loaded> {
     deadline.check()?;
     super::meaning_archive_cli::host_path(path)?;
-    let mut held = super::meaning_archive_cli::directory_guards(
+    let held = super::meaning_archive_cli::directory_guards(
         path.parent()
             .ok_or_else(|| anyhow::anyhow!("session_config_parent_required"))?,
         deadline,
@@ -247,14 +281,49 @@ fn read(path: &Path, cap: usize, deadline: &Deadline) -> Result<Loaded> {
             && single_link(&file)?,
         "session_config_file_changed_or_aliased"
     );
-    held.push(file);
+    let guards = held
+        .into_iter()
+        .map(|dir| parents.retain(dir))
+        .collect::<Result<_>>()?;
     deadline.check()?;
     Ok(Loaded {
         path: path.into(),
         bytes,
-        _held: held,
+        file,
+        _parents: guards,
     })
 }
+#[cfg(all(test, unix))]
+#[test]
+fn shared_parents_recheck_replacements_and_preserve_file_handles() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let dir = root.join("modes");
+    let old = root.join("old");
+    let path = dir.join("π.yml");
+    let deadline = Deadline::new(10_000);
+    let mut parents = ParentGuards::default();
+    fs::create_dir(&dir).unwrap();
+    fs::write(&path, "original").unwrap();
+    let first = read_with_parents(&path, 64, &deadline, &mut parents).unwrap();
+    let second = read_with_parents(&path, 64, &deadline, &mut parents).unwrap();
+    assert_eq!(parents.directories.len(), dir.ancestors().count());
+    assert!(Arc::ptr_eq(&first._parents[0], &second._parents[0]));
+    fs::rename(&dir, &old).unwrap();
+    std::os::unix::fs::symlink(&old, &dir).unwrap();
+    assert!(read_with_parents(&path, 64, &deadline, &mut parents).is_err());
+    fs::remove_file(&dir).unwrap();
+    fs::create_dir(&dir).unwrap();
+    fs::write(&path, "replaced").unwrap();
+    let replaced = read_with_parents(&path, 64, &deadline, &mut parents).unwrap();
+    drop(parents);
+    assert!(!Arc::ptr_eq(&first._parents[0], &replaced._parents[0]));
+    assert_ne!(
+        loaded_identity(&first).unwrap(),
+        loaded_identity(&replaced).unwrap()
+    );
+}
+
 fn prepare(
     path: &Path,
     deadline: &Deadline,
@@ -287,8 +356,14 @@ fn prepare(
     )?;
     let mut loaded = Vec::new();
     let mut total = 0usize;
+    let mut parents = ParentGuards::default();
     for selected in &selection.files {
-        let value = read(&selected.path, session_config::MAX_FILE_BYTES, deadline)?;
+        let value = read_with_parents(
+            &selected.path,
+            session_config::MAX_FILE_BYTES,
+            deadline,
+            &mut parents,
+        )?;
         total = total
             .checked_add(value.bytes.len())
             .ok_or_else(|| anyhow::anyhow!("session_config_source_capacity_exceeded"))?;

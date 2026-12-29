@@ -1,5 +1,5 @@
 //! Guarded host catalog resolution, preserving every original declaration.
-use super::super::{Loaded, loaded_identity, read};
+use super::super::{Loaded, ParentGuards, loaded_identity, read_with_parents};
 use super::ResolvedContext;
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
@@ -127,13 +127,14 @@ pub(in crate::session_config_cli) fn prepare_loaded(
         )?;
     }
     let mut preloaded = preloaded.map(Vec::into_iter);
+    let mut parents = ParentGuards::default();
     for (index, file) in context.catalogs.iter().enumerate() {
         d.check()?;
         let source = match &mut preloaded {
             Some(values) => values
                 .next()
                 .ok_or_else(|| anyhow::anyhow!("session_config_catalog_loaded_mismatch"))?,
-            None => read(&file.path, session_config::MAX_FILE_BYTES, d)?,
+            None => read_with_parents(&file.path, session_config::MAX_FILE_BYTES, d, &mut parents)?,
         };
         ensure!(
             source.path == file.path,

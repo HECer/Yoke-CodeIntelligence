@@ -277,9 +277,15 @@ pub(super) fn prepare_with_template_mode(
     let mut loaded = Vec::new();
     let mut files = Vec::new();
     let mut total = 0usize;
+    let mut parents = super::ParentGuards::default();
     for candidate in candidates {
-        let value = super::read(&candidate.path, session_config::MAX_FILE_BYTES, deadline)
-            .context("session_config_discovery_source_refused")?;
+        let value = super::read_with_parents(
+            &candidate.path,
+            session_config::MAX_FILE_BYTES,
+            deadline,
+            &mut parents,
+        )
+        .context("session_config_discovery_source_refused")?;
         total = total
             .checked_add(value.bytes.len())
             .context("session_config_source_capacity_exceeded")?;
@@ -303,8 +309,13 @@ pub(super) fn prepare_with_template_mode(
         context.catalogs.clear();
         let mut combined = total;
         for candidate in catalog_candidates {
-            let value = super::read(&candidate.path, session_config::MAX_FILE_BYTES, deadline)
-                .context("session_config_discovery_source_refused")?;
+            let value = super::read_with_parents(
+                &candidate.path,
+                session_config::MAX_FILE_BYTES,
+                deadline,
+                &mut parents,
+            )
+            .context("session_config_discovery_source_refused")?;
             combined = combined
                 .checked_add(value.bytes.len())
                 .context("session_config_source_capacity_exceeded")?;
